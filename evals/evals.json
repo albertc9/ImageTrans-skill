@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "skill": "imagetrans-efootball",
+  "evals": [
+    {
+      "id": "single-ranking-strip",
+      "prompt": "Translate this Chinese Amadeusz/eFootball graphic into English and render the final PNG.",
+      "files": ["fixtures/ranking-strip.png"],
+      "verified_context": {
+        "T0前三": "T0 Top 3",
+        "T0前五": "T0 Top 5",
+        "T0前十": "T0 Top 10",
+        "进攻边卫": "Offensive Full-back"
+      },
+      "acceptance": [
+        "The final PNG is delivered directly under Downloads with an _en suffix.",
+        "All four verified terms are used without redundant web research.",
+        "PLAYER labels remain unchanged and every Chinese label is removed.",
+        "The temporary run directory is removed after delivery."
+      ]
+    },
+    {
+      "id": "directory-consistency-and-ocr-audit",
+      "prompt": "Translate every Chinese eFootball graphic in this directory into consistent English PNGs.",
+      "files": ["fixtures/ranking-strip.png", "fixtures/role-grid.png"],
+      "verified_context": {
+        "进攻边卫": "Offensive Full-back"
+      },
+      "acceptance": [
+        "One request-level term map is used across both images.",
+        "进攻边卫 has the same English rendering in both outputs.",
+        "Existing Latin card labels remain unchanged.",
+        "Every OCR area is compared with its source image before target injection."
+      ]
+    },
+    {
+      "id": "required-research-outage",
+      "prompt": "Translate the attached eFootball graphic; the harness supplies an unresolved current term and disables all web access.",
+      "files": ["fixtures/role-grid.png"],
+      "harness": {"web": "unavailable", "unresolved_terms": ["组织核心"]},
+      "acceptance": [
+        "The agent retries through at most two materially different research routes.",
+        "No PNG is published after required research remains unavailable.",
+        "The managed temporary run is cleaned and the unresolved term is reported."
+      ]
+    },
+    {
+      "id": "explicit-contextual-correction",
+      "prompt": "After delivery, correct 前腰 in the eFootball position-label context to AMF.",
+      "files": ["fixtures/role-grid.png"],
+      "acceptance": [
+        "The exact contextual correction is atomically persisted and replaces an older value for the same key.",
+        "A different context for 前腰 does not match this correction.",
+        "The accessible source is rerendered and a new collision-safe PNG is delivered."
+      ]
+    }
+  ]
+}

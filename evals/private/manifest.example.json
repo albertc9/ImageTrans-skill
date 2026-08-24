@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "real-ranking-strip",
+      "files": ["absolute/or/private-local/path.png"],
+      "expected_terms": {"进攻边卫": "Offensive Full-back"},
+      "notes": "Keep the real image and populated manifest local; both are ignored."
+    }
+  ]
+}
