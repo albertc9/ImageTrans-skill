@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from datetime import datetime, timezone
 from numbers import Real
 from pathlib import Path
 from typing import NoReturn
@@ -28,6 +29,9 @@ REQUIRED_JAVAFX_JARS = (
     "javafx.swing.jar",
 )
 DEFAULT_DOWNLOADS = Path("/Users/albert/Downloads")
+DEFAULT_CORRECTION_STORE = (
+    Path.home() / "Library/Application Support/ImageTrans-skill/corrections.json"
+)
 WORK_ROOT_NAME = ".imagetrans-work"
 MANIFEST_NAME = "run.json"
 MAX_RENDER_COUNT = 3
@@ -195,6 +199,180 @@ def atomic_json(path: Path, payload: object) -> None:
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temp, path)
+
+
+def correction_key(source: str, context: str) -> tuple[str, str]:
+    return source.strip(), " ".join(context.split()).casefold()
+
+
+def correction_store_path(value: str | None) -> Path:
+    return Path(value).expanduser().resolve() if value else DEFAULT_CORRECTION_STORE.resolve()
+
+
+def load_corrections(path: Path) -> dict[str, object]:
+    if not path.exists():
+        return {"schema": 1, "corrections": []}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CliError(
+            "correction_store_invalid",
+            "The correction store is unreadable or malformed; it was left unchanged.",
+            store=str(path),
+            detail=str(exc),
+        ) from exc
+    records = payload.get("corrections") if isinstance(payload, dict) else None
+    if not isinstance(payload, dict) or payload.get("schema") != 1 or not isinstance(records, list):
+        raise CliError(
+            "correction_store_invalid",
+            "The correction store has an unsupported structure; it was left unchanged.",
+            store=str(path),
+        )
+    seen: set[tuple[str, str]] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise CliError(
+                "correction_store_invalid",
+                "The correction store contains an invalid record; it was left unchanged.",
+                store=str(path),
+            )
+        source = record.get("source")
+        context = record.get("context")
+        target = record.get("target")
+        if not all(isinstance(item, str) and item.strip() for item in (source, context, target)):
+            raise CliError(
+                "correction_store_invalid",
+                "The correction store contains an incomplete record; it was left unchanged.",
+                store=str(path),
+            )
+        key = correction_key(source, context)
+        if key in seen:
+            raise CliError(
+                "correction_store_invalid",
+                "The correction store contains duplicate contextual keys; it was left unchanged.",
+                store=str(path),
+            )
+        seen.add(key)
+    return payload
+
+
+def write_private_json(path: Path, payload: object) -> None:
+    temp: Path | None = None
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(path.parent, 0o700)
+        temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(payload, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+        os.chmod(path, 0o600)
+    except OSError as exc:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+        raise CliError(
+            "correction_store_unwritable",
+            "The correction store could not be updated.",
+            store=str(path),
+            detail=str(exc),
+        ) from exc
+
+
+def correction_arguments(parser: argparse.ArgumentParser, include_target: bool = False) -> None:
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--context", required=True)
+    if include_target:
+        parser.add_argument("--target", required=True)
+    parser.add_argument("--store", help="Override the correction store path for testing.")
+
+
+def validated_correction_fields(args: argparse.Namespace) -> tuple[str, str, str | None]:
+    source = args.source.strip()
+    context = " ".join(args.context.split())
+    target_value = getattr(args, "target", None)
+    target = target_value.strip() if isinstance(target_value, str) else None
+    if not source or not context or (target_value is not None and not target):
+        raise CliError(
+            "invalid_correction",
+            "Correction source, context, and target values must be non-empty.",
+        )
+    return source, context, target
+
+
+def command_correction_lookup(args: argparse.Namespace) -> None:
+    source, context, _ = validated_correction_fields(args)
+    path = correction_store_path(args.store)
+    payload = load_corrections(path)
+    key = correction_key(source, context)
+    for record in payload["corrections"]:
+        if correction_key(record["source"], record["context"]) == key:
+            emit({"status": "ok", "found": True, "store": str(path), "correction": record})
+            return
+    emit({"status": "ok", "found": False, "store": str(path)})
+
+
+def command_correction_list(args: argparse.Namespace) -> None:
+    path = correction_store_path(args.store)
+    payload = load_corrections(path)
+    emit(
+        {
+            "status": "ok",
+            "store": str(path),
+            "corrections": payload["corrections"],
+        }
+    )
+
+
+def command_correction_set(args: argparse.Namespace) -> None:
+    source, context, target = validated_correction_fields(args)
+    path = correction_store_path(args.store)
+    payload = load_corrections(path)
+    records = payload["corrections"]
+    key = correction_key(source, context)
+    replacement = {
+        "source": source,
+        "context": context,
+        "target": target,
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    replaced = False
+    for index, record in enumerate(records):
+        if correction_key(record["source"], record["context"]) == key:
+            records[index] = replacement
+            replaced = True
+            break
+    if not replaced:
+        records.append(replacement)
+    write_private_json(path, payload)
+    emit(
+        {
+            "status": "ok",
+            "store": str(path),
+            "replaced": replaced,
+            "correction": replacement,
+        }
+    )
+
+
+def command_correction_forget(args: argparse.Namespace) -> None:
+    source, context, _ = validated_correction_fields(args)
+    path = correction_store_path(args.store)
+    payload = load_corrections(path)
+    key = correction_key(source, context)
+    records = payload["corrections"]
+    kept = [
+        record
+        for record in records
+        if correction_key(record["source"], record["context"]) != key
+    ]
+    removed = len(kept) != len(records)
+    if removed:
+        payload["corrections"] = kept
+        write_private_json(path, payload)
+    emit({"status": "ok", "store": str(path), "removed": removed})
 
 
 def collect_inputs(input_path: Path) -> list[Path]:
@@ -877,6 +1055,30 @@ def build_parser() -> argparse.ArgumentParser:
     cleanup = subparsers.add_parser("cleanup", help="Remove one validated managed run directory.")
     cleanup.add_argument("--run-dir", required=True)
     cleanup.set_defaults(handler=command_cleanup)
+
+    correction_lookup = subparsers.add_parser(
+        "correction-lookup", help="Look up one explicit contextual user correction."
+    )
+    correction_arguments(correction_lookup)
+    correction_lookup.set_defaults(handler=command_correction_lookup)
+
+    correction_list = subparsers.add_parser(
+        "correction-list", help="Read the validated contextual correction store once."
+    )
+    correction_list.add_argument("--store", help="Override the correction store path for testing.")
+    correction_list.set_defaults(handler=command_correction_list)
+
+    correction_set = subparsers.add_parser(
+        "correction-set", help="Atomically add or replace one contextual user correction."
+    )
+    correction_arguments(correction_set, include_target=True)
+    correction_set.set_defaults(handler=command_correction_set)
+
+    correction_forget = subparsers.add_parser(
+        "correction-forget", help="Delete one explicit contextual user correction."
+    )
+    correction_arguments(correction_forget)
+    correction_forget.set_defaults(handler=command_correction_forget)
     return parser
 
 
