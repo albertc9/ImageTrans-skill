@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from numbers import Real
 from pathlib import Path
 from typing import NoReturn
 
@@ -400,6 +401,227 @@ def command_ocr(args: argparse.Namespace) -> None:
     )
 
 
+def project_path(run_dir: Path, manifest: dict[str, object]) -> Path:
+    project_dir = Path(str(manifest.get("project_dir", ""))).resolve()
+    if project_dir.parent != run_dir:
+        raise CliError("invalid_run", "Run manifest contains an unsafe project directory.")
+    return project_dir / "1.itp"
+
+
+def load_project(run_dir: Path, manifest: dict[str, object]) -> tuple[Path, dict[str, object]]:
+    path = project_path(run_dir, manifest)
+    try:
+        project = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CliError(
+            "invalid_project",
+            "ImageTrans project is missing or malformed.",
+            project=str(path),
+            detail=str(exc),
+        ) from exc
+    if not isinstance(project, dict) or not isinstance(project.get("images"), dict):
+        raise CliError("invalid_project", "ImageTrans project contains no image map.", project=str(path))
+    return path, project
+
+
+def command_extract(args: argparse.Namespace) -> None:
+    run_dir, manifest = load_run(args.run_dir)
+    path, project = load_project(run_dir, manifest)
+    images: list[dict[str, object]] = []
+    box_count = 0
+    for image_name, image in project["images"].items():
+        boxes = image.get("boxes", []) if isinstance(image, dict) else []
+        if not isinstance(boxes, list):
+            raise CliError("invalid_project", "Image record contains an invalid box list.", image=image_name)
+        exported: list[dict[str, object]] = []
+        for index, box in enumerate(boxes):
+            if not isinstance(box, dict):
+                raise CliError("invalid_project", "Project contains an invalid text box.", image=image_name)
+            exported.append(
+                {
+                    "index": index,
+                    "source": str(box.get("text", "")),
+                    "target": str(box.get("target") or ""),
+                    "geometry": box.get("geometry", {}),
+                    "font_size": box.get("suitableSize"),
+                }
+            )
+        box_count += len(exported)
+        images.append({"name": image_name, "boxes": exported})
+
+    payload: dict[str, object] = {
+        "schema": 1,
+        "run_dir": str(run_dir),
+        "project": str(path),
+        "images": images,
+    }
+    if args.output:
+        output = Path(args.output).expanduser().resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        atomic_json(output, payload)
+        emit({"status": "ok", "output": str(output), "images": len(images), "boxes": box_count})
+    else:
+        emit(payload)
+
+
+def validated_geometry(value: object) -> dict[str, Real]:
+    if not isinstance(value, dict):
+        raise CliError("invalid_translations", "Text box geometry must be an object.")
+    geometry: dict[str, Real] = {}
+    for key in ("X", "Y", "width", "height"):
+        item = value.get(key)
+        if isinstance(item, bool) or not isinstance(item, Real):
+            raise CliError("invalid_translations", f"Geometry field {key} must be numeric.")
+        if key in {"X", "Y"} and item < 0:
+            raise CliError("invalid_translations", f"Geometry field {key} cannot be negative.")
+        if key in {"width", "height"} and item <= 0:
+            raise CliError("invalid_translations", f"Geometry field {key} must be positive.")
+        geometry[key] = item
+    return geometry
+
+
+def validated_translation_box(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise CliError("invalid_translations", "Each translation box must be an object.")
+    index = value.get("index")
+    if index is not None and (isinstance(index, bool) or not isinstance(index, int) or index < 0):
+        raise CliError("invalid_translations", "Box index must be a non-negative integer or null.")
+    if value.get("delete") is True:
+        if index is None:
+            raise CliError("invalid_translations", "A new box cannot be marked for deletion.")
+        return {"index": index, "delete": True}
+
+    source = value.get("source")
+    target = value.get("target")
+    if not isinstance(source, str) or not source.strip():
+        raise CliError("invalid_translations", "Every retained box requires non-empty source text.")
+    if not isinstance(target, str) or not target.strip():
+        raise CliError("invalid_translations", "Every retained box requires non-empty target text.")
+    result: dict[str, object] = {"index": index, "source": source, "target": target}
+    geometry = value.get("geometry")
+    if geometry is not None:
+        result["geometry"] = validated_geometry(geometry)
+    elif index is None:
+        raise CliError("invalid_translations", "A new text box requires geometry.")
+    font_size = value.get("font_size")
+    if font_size is not None:
+        if isinstance(font_size, bool) or not isinstance(font_size, Real) or font_size <= 0:
+            raise CliError("invalid_translations", "font_size must be a positive number.")
+        result["font_size"] = font_size
+    return result
+
+
+def new_project_box(record: dict[str, object]) -> dict[str, object]:
+    return {
+        "suitableSize": record.get("font_size", 18),
+        "bgColor": "255,255,255",
+        "verticalBaseLineShift": 0,
+        "geometry": record["geometry"],
+        "text": record["source"],
+        "textColor": "0,0,0",
+        "target": record["target"],
+    }
+
+
+def command_apply(args: argparse.Namespace) -> None:
+    run_dir, manifest = load_run(args.run_dir)
+    path, project = load_project(run_dir, manifest)
+    translations_path = Path(args.translations).expanduser().resolve()
+    try:
+        payload = json.loads(translations_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CliError(
+            "invalid_translations",
+            "Translation file is missing or malformed.",
+            translations=str(translations_path),
+            detail=str(exc),
+        ) from exc
+    supplied_images = payload.get("images") if isinstance(payload, dict) else None
+    if not isinstance(supplied_images, list):
+        raise CliError("invalid_translations", "Translation file must contain an images list.")
+
+    project_images: dict[str, object] = project["images"]
+    supplied_names: set[str] = set()
+    updated = deleted = added = 0
+    for supplied_image in supplied_images:
+        if not isinstance(supplied_image, dict) or not isinstance(supplied_image.get("name"), str):
+            raise CliError("invalid_translations", "Each translated image requires a name.")
+        name = supplied_image["name"]
+        if name in supplied_names or name not in project_images:
+            raise CliError("invalid_translations", "Translation references a duplicate or unknown image.", image=name)
+        supplied_names.add(name)
+        image = project_images[name]
+        if not isinstance(image, dict) or not isinstance(image.get("boxes"), list):
+            raise CliError("invalid_project", "Project image contains no valid box list.", image=name)
+        boxes: list[object] = image["boxes"]
+        records_value = supplied_image.get("boxes")
+        if not isinstance(records_value, list):
+            raise CliError("invalid_translations", "Each translated image requires a boxes list.", image=name)
+        records = [validated_translation_box(record) for record in records_value]
+
+        existing_indexes = [record["index"] for record in records if record["index"] is not None]
+        if len(existing_indexes) != len(set(existing_indexes)):
+            raise CliError("invalid_translations", "A box index appears more than once.", image=name)
+        if set(existing_indexes) != set(range(len(boxes))):
+            raise CliError(
+                "incomplete_translations",
+                "Every existing OCR box must be translated or deleted.",
+                image=name,
+                expected=list(range(len(boxes))),
+                supplied=sorted(existing_indexes),
+            )
+
+        delete_indexes: list[int] = []
+        new_boxes: list[dict[str, object]] = []
+        for record in records:
+            index = record["index"]
+            if index is None:
+                new_boxes.append(new_project_box(record))
+                added += 1
+                continue
+            if record.get("delete") is True:
+                delete_indexes.append(index)
+                deleted += 1
+                continue
+            box = boxes[index]
+            if not isinstance(box, dict):
+                raise CliError("invalid_project", "Project contains an invalid text box.", image=name)
+            box["text"] = record["source"]
+            box["target"] = record["target"]
+            if "geometry" in record:
+                box["geometry"] = record["geometry"]
+            if "font_size" in record:
+                box["suitableSize"] = record["font_size"]
+            updated += 1
+        for index in sorted(delete_indexes, reverse=True):
+            del boxes[index]
+        boxes.extend(new_boxes)
+
+    if supplied_names != set(project_images):
+        raise CliError(
+            "incomplete_translations",
+            "Every project image must appear in the translation file.",
+            expected=sorted(project_images),
+            supplied=sorted(supplied_names),
+        )
+
+    project["dirPath"] = str(path.parent)
+    settings = project.setdefault("settings", {})
+    if not isinstance(settings, dict):
+        raise CliError("invalid_project", "Project settings are invalid.")
+    settings.update({"targetLang": "en", "output_format": 0, "output_folder": "out", "precisionMode": 1})
+    atomic_json(path, project)
+    emit(
+        {
+            "status": "ok",
+            "project": str(path),
+            "updated": updated,
+            "deleted": deleted,
+            "added": added,
+        }
+    )
+
+
 def load_run(run_value: str) -> tuple[Path, dict[str, object]]:
     run_dir = Path(run_value).expanduser().resolve()
     manifest_path = run_dir / MANIFEST_NAME
@@ -525,6 +747,16 @@ def build_parser() -> argparse.ArgumentParser:
     ocr.add_argument("--timeout", type=int, default=300)
     ocr.add_argument("--dry-run", action="store_true")
     ocr.set_defaults(handler=command_ocr)
+
+    extract = subparsers.add_parser("extract", help="Export OCR boxes for visual review and translation.")
+    extract.add_argument("--run-dir", required=True)
+    extract.add_argument("--output", help="Write the editable translation JSON to this path.")
+    extract.set_defaults(handler=command_extract)
+
+    apply = subparsers.add_parser("apply", help="Validate and inject reviewed source and target boxes.")
+    apply.add_argument("--run-dir", required=True)
+    apply.add_argument("--translations", required=True)
+    apply.set_defaults(handler=command_apply)
 
     finish = subparsers.add_parser("finish", help="Publish rendered PNGs and remove the run directory.")
     finish.add_argument("--run-dir", required=True)

@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import make_fake_install
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "imagetrans-efootball/scripts/imagetrans.py"
+
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        self.install = make_fake_install(self.root)
+        self.downloads = self.root / "Downloads"
+        self.source = self.root / "graphic.png"
+        self.source.write_bytes(b"source")
+        prepared = self.run_cli(
+            "prepare",
+            "--input",
+            str(self.source),
+            "--downloads-dir",
+            str(self.downloads),
+            "--imagetrans-dir",
+            str(self.install),
+        )
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.run_dir = Path(json.loads(prepared.stdout)["run_dir"])
+        self.project_path = self.run_dir / "project/1.itp"
+        self.project = {
+            "settings": {},
+            "images": {
+                "graphic.png": {
+                    "boxes": [
+                        {
+                            "text": "进攻边卫",
+                            "target": None,
+                            "geometry": {"X": 10, "Y": 20, "width": 90, "height": 30},
+                            "suitableSize": 16,
+                        },
+                        {
+                            "text": "误识别",
+                            "target": None,
+                            "geometry": {"X": 120, "Y": 20, "width": 60, "height": 30},
+                        },
+                    ]
+                }
+            },
+            "dirPath": str(self.run_dir / "project"),
+        }
+        self.project_path.write_text(json.dumps(self.project), encoding="utf-8")
+
+    def tearDown(self) -> None:
+        self.tempdir.cleanup()
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["python3", str(SCRIPT), *args],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+    def write_translations(self, boxes: list[dict[str, object]]) -> Path:
+        path = self.run_dir / "translations.json"
+        path.write_text(
+            json.dumps({"schema": 1, "images": [{"name": "graphic.png", "boxes": boxes}]}),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_extract_exports_narrow_editable_schema(self) -> None:
+        completed = self.run_cli("extract", "--run-dir", str(self.run_dir))
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        payload = json.loads(completed.stdout)
+        self.assertEqual(payload["schema"], 1)
+        self.assertEqual(payload["images"][0]["boxes"][0]["source"], "进攻边卫")
+        self.assertEqual(payload["images"][0]["boxes"][0]["target"], "")
+        self.assertEqual(payload["images"][0]["boxes"][0]["font_size"], 16)
+
+    def test_apply_updates_deletes_and_adds_boxes(self) -> None:
+        translations = self.write_translations(
+            [
+                {
+                    "index": 0,
+                    "source": "进攻边卫",
+                    "target": "Offensive Full-back",
+                    "geometry": {"X": 11, "Y": 21, "width": 100, "height": 32},
+                    "font_size": 15,
+                },
+                {"index": 1, "delete": True},
+                {
+                    "index": None,
+                    "source": "T0前五",
+                    "target": "T0 Top 5",
+                    "geometry": {"X": 200, "Y": 20, "width": 75, "height": 30},
+                },
+            ]
+        )
+        completed = self.run_cli(
+            "apply", "--run-dir", str(self.run_dir), "--translations", str(translations)
+        )
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertEqual((result["updated"], result["deleted"], result["added"]), (1, 1, 1))
+        project = json.loads(self.project_path.read_text(encoding="utf-8"))
+        boxes = project["images"]["graphic.png"]["boxes"]
+        self.assertEqual([box["target"] for box in boxes], ["Offensive Full-back", "T0 Top 5"])
+        self.assertEqual(boxes[0]["geometry"]["X"], 11)
+        self.assertEqual(project["settings"]["output_format"], 0)
+
+    def test_apply_rejects_unaccounted_ocr_box(self) -> None:
+        translations = self.write_translations(
+            [
+                {
+                    "index": 0,
+                    "source": "进攻边卫",
+                    "target": "Offensive Full-back",
+                }
+            ]
+        )
+        completed = self.run_cli(
+            "apply", "--run-dir", str(self.run_dir), "--translations", str(translations)
+        )
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)["code"], "incomplete_translations")
+
+
+if __name__ == "__main__":
+    unittest.main()
