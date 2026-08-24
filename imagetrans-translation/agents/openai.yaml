@@ -1,0 +1,4 @@
+interface:
+  display_name: "ImageTrans Translation"
+  short_description: "Translate Chinese graphics into English PNGs"
+  default_prompt: "Use $imagetrans-translation to translate the attached Chinese graphic into English."

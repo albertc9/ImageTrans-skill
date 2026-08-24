@@ -4,7 +4,7 @@
     {
       "id": "real-ranking-strip",
       "files": ["absolute/or/private-local/path.png"],
-      "expected_terms": {"进攻边卫": "Offensive Full-back"},
+      "expected_terms": {"重点项目": "Key Item"},
       "notes": "Keep the real image and populated manifest local; both are ignored."
     }
   ]

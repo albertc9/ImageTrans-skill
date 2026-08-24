@@ -10,7 +10,7 @@ from helpers import make_fake_install
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = REPO_ROOT / "imagetrans-efootball/scripts/imagetrans.py"
+SCRIPT = REPO_ROOT / "imagetrans-translation/scripts/imagetrans.py"
 
 
 class ProjectTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class ProjectTests(unittest.TestCase):
                 "graphic.png": {
                     "boxes": [
                         {
-                            "text": "进攻边卫",
+                            "text": "重点项目",
                             "target": None,
                             "textColor": "1,2,3",
                             "bgColor": "250.4,239.6,230.2",
@@ -82,7 +82,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         payload = json.loads(completed.stdout)
         self.assertEqual(payload["schema"], 1)
-        self.assertEqual(payload["images"][0]["boxes"][0]["source"], "进攻边卫")
+        self.assertEqual(payload["images"][0]["boxes"][0]["source"], "重点项目")
         self.assertEqual(payload["images"][0]["boxes"][0]["target"], "")
         self.assertEqual(payload["images"][0]["boxes"][0]["font_size"], 16)
         self.assertEqual(payload["images"][0]["boxes"][0]["text_color"], [1, 2, 3])
@@ -93,8 +93,8 @@ class ProjectTests(unittest.TestCase):
             [
                 {
                     "index": 0,
-                    "source": "进攻边卫",
-                    "target": "Offensive Full-back",
+                    "source": "重点项目",
+                    "target": "Key Item",
                     "geometry": {"X": 11, "Y": 21, "width": 100, "height": 32},
                     "font_size": 15,
                     "text_color": [4, 5, 6],
@@ -103,8 +103,8 @@ class ProjectTests(unittest.TestCase):
                 {"index": 1, "delete": True},
                 {
                     "index": None,
-                    "source": "T0前五",
-                    "target": "T0 Top 5",
+                    "source": "前五名",
+                    "target": "Top 5",
                     "geometry": {"X": 200, "Y": 20, "width": 75, "height": 30},
                 },
             ]
@@ -117,7 +117,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual((result["updated"], result["deleted"], result["added"]), (1, 1, 1))
         project = json.loads(self.project_path.read_text(encoding="utf-8"))
         boxes = project["images"]["graphic.png"]["boxes"]
-        self.assertEqual([box["target"] for box in boxes], ["Offensive Full-back", "T0 Top 5"])
+        self.assertEqual([box["target"] for box in boxes], ["Key Item", "Top 5"])
         self.assertEqual(boxes[0]["geometry"]["X"], 11)
         self.assertEqual(boxes[0]["textColor"], "4,5,6")
         self.assertEqual(boxes[0]["bgColor"], "245,220,100")
@@ -128,8 +128,8 @@ class ProjectTests(unittest.TestCase):
             [
                 {
                     "index": 0,
-                    "source": "进攻边卫",
-                    "target": "Offensive Full-back",
+                    "source": "重点项目",
+                    "target": "Key Item",
                 }
             ]
         )
@@ -142,7 +142,7 @@ class ProjectTests(unittest.TestCase):
     def test_render_dry_run_uses_reviewed_project_only(self) -> None:
         translations = self.write_translations(
             [
-                {"index": 0, "source": "进攻边卫", "target": "Offensive Full-back"},
+                {"index": 0, "source": "重点项目", "target": "Key Item"},
                 {"index": 1, "delete": True},
             ]
         )
@@ -186,7 +186,7 @@ class ProjectTests(unittest.TestCase):
     def test_render_enforces_two_repair_limit(self) -> None:
         translations = self.write_translations(
             [
-                {"index": 0, "source": "进攻边卫", "target": "Offensive Full-back"},
+                {"index": 0, "source": "重点项目", "target": "Key Item"},
                 {"index": 1, "delete": True},
             ]
         )

@@ -9,10 +9,10 @@
   <rect x="0" y="0" width="1080" height="52" fill="url(#head)"/>
   <g fill="#111" font-family="PingFang SC, Arial, sans-serif" font-size="22">
     <text x="12" y="34">2026.08.24</text>
-    <text x="135" y="34" font-weight="700">T0前三</text>
-    <text x="390" y="34" font-weight="700">T0前五</text>
-    <text x="735" y="34" font-weight="700">T0前十</text>
-    <text x="14" y="96" font-weight="700">进攻边卫</text>
+    <text x="135" y="34" font-weight="700">前三名</text>
+    <text x="390" y="34" font-weight="700">前五名</text>
+    <text x="735" y="34" font-weight="700">前十名</text>
+    <text x="14" y="96" font-weight="700">重点项目</text>
   </g>
   <g stroke="#fff" stroke-width="2">
     <rect x="112" y="55" width="82" height="74" rx="4" fill="#3b8f54"/>
@@ -28,11 +28,11 @@
     <rect x="985" y="55" width="82" height="74" rx="4" fill="#3d7749"/>
   </g>
   <g fill="#fff" font-family="Arial, sans-serif" font-size="14" text-anchor="middle">
-    <text x="153" y="97">PLAYER 01</text><text x="238" y="97">PLAYER 02</text>
-    <text x="323" y="97">PLAYER 03</text><text x="425" y="97">PLAYER 04</text>
-    <text x="510" y="97">PLAYER 05</text><text x="595" y="97">PLAYER 06</text>
-    <text x="680" y="97">PLAYER 07</text><text x="771" y="97">PLAYER 08</text>
-    <text x="856" y="97">PLAYER 09</text><text x="941" y="97">PLAYER 10</text>
-    <text x="1026" y="97">PLAYER 11</text>
+    <text x="153" y="97">ITEM 01</text><text x="238" y="97">ITEM 02</text>
+    <text x="323" y="97">ITEM 03</text><text x="425" y="97">ITEM 04</text>
+    <text x="510" y="97">ITEM 05</text><text x="595" y="97">ITEM 06</text>
+    <text x="680" y="97">ITEM 07</text><text x="771" y="97">ITEM 08</text>
+    <text x="856" y="97">ITEM 09</text><text x="941" y="97">ITEM 10</text>
+    <text x="1026" y="97">ITEM 11</text>
   </g>
 </svg>

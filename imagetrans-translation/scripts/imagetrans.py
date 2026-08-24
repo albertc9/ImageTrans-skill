@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic local adapter for the imagetrans-efootball skill."""
+"""Deterministic local adapter for the imagetrans-translation skill."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ REQUIRED_JAVAFX_JARS = (
     "javafx.web.jar",
     "javafx.swing.jar",
 )
-DEFAULT_DOWNLOADS = Path("/Users/albert/Downloads")
+DEFAULT_DOWNLOADS = Path.home() / "Downloads"
 DEFAULT_CORRECTION_STORE = (
     Path.home() / "Library/Application Support/ImageTrans-skill/corrections.json"
 )
@@ -175,7 +175,7 @@ def inspect_runtime(explicit: str | None) -> dict[str, str]:
     if sys.platform != "darwin":
         raise CliError(
             "unsupported_platform",
-            "imagetrans-efootball v1 supports macOS only.",
+            "imagetrans-translation v1 supports macOS only.",
             platform=sys.platform,
         )
     install = resolve_install(explicit)

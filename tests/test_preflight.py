@@ -10,7 +10,7 @@ from helpers import make_fake_install
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = REPO_ROOT / "imagetrans-efootball/scripts/imagetrans.py"
+SCRIPT = REPO_ROOT / "imagetrans-translation/scripts/imagetrans.py"
 
 
 class PreflightTests(unittest.TestCase):

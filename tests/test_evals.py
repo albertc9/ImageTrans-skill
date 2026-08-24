@@ -14,7 +14,7 @@ class EvalTests(unittest.TestCase):
     def test_public_eval_manifest_references_valid_png_fixtures(self) -> None:
         payload = json.loads((EVAL_ROOT / "evals.json").read_text(encoding="utf-8"))
         self.assertEqual(payload["schema"], 1)
-        self.assertEqual(payload["skill"], "imagetrans-efootball")
+        self.assertEqual(payload["skill"], "imagetrans-translation")
         identifiers: set[str] = set()
         for case in payload["evals"]:
             self.assertNotIn(case["id"], identifiers)
