@@ -41,6 +41,8 @@ class ProjectTests(unittest.TestCase):
                         {
                             "text": "进攻边卫",
                             "target": None,
+                            "textColor": "1,2,3",
+                            "bgColor": "250,240,230",
                             "geometry": {"X": 10, "Y": 20, "width": 90, "height": 30},
                             "suitableSize": 16,
                         },
@@ -83,6 +85,8 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(payload["images"][0]["boxes"][0]["source"], "进攻边卫")
         self.assertEqual(payload["images"][0]["boxes"][0]["target"], "")
         self.assertEqual(payload["images"][0]["boxes"][0]["font_size"], 16)
+        self.assertEqual(payload["images"][0]["boxes"][0]["text_color"], [1, 2, 3])
+        self.assertEqual(payload["images"][0]["boxes"][0]["background_color"], [250, 240, 230])
 
     def test_apply_updates_deletes_and_adds_boxes(self) -> None:
         translations = self.write_translations(
@@ -93,6 +97,8 @@ class ProjectTests(unittest.TestCase):
                     "target": "Offensive Full-back",
                     "geometry": {"X": 11, "Y": 21, "width": 100, "height": 32},
                     "font_size": 15,
+                    "text_color": [4, 5, 6],
+                    "background_color": [245, 220, 100],
                 },
                 {"index": 1, "delete": True},
                 {
@@ -113,6 +119,8 @@ class ProjectTests(unittest.TestCase):
         boxes = project["images"]["graphic.png"]["boxes"]
         self.assertEqual([box["target"] for box in boxes], ["Offensive Full-back", "T0 Top 5"])
         self.assertEqual(boxes[0]["geometry"]["X"], 11)
+        self.assertEqual(boxes[0]["textColor"], "4,5,6")
+        self.assertEqual(boxes[0]["bgColor"], "245,220,100")
         self.assertEqual(project["settings"]["output_format"], 0)
 
     def test_apply_rejects_unaccounted_ocr_box(self) -> None:
@@ -158,6 +166,17 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(project["settings"]["precisionMode"], 0)
         self.assertFalse(project["UISettings"]["precisionMode"])
         self.assertEqual(project["images"]["graphic.png"]["boxes"][0]["textColor"], "0,0,0")
+
+        manifest_path = self.run_dir / "run.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["render_count"] = 1
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        repair = self.run_cli("render", "--run-dir", str(self.run_dir), "--dry-run")
+        self.assertEqual(repair.returncode, 0, repair.stdout + repair.stderr)
+        workflow = json.loads(
+            (self.run_dir / "project/custom_workflow.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(workflow[0]["flow"], ["Generate translated pictures"])
 
     def test_render_rejects_empty_target(self) -> None:
         completed = self.run_cli("render", "--run-dir", str(self.run_dir), "--dry-run")

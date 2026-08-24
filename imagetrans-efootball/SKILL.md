@@ -12,11 +12,11 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 1. Resolve every attached image or image-directory input before writing anything. Treat all images in one request as an image set; the set is resolved when every intended file has a stable absolute path.
 2. Run `scripts/imagetrans.py preflight`. Continue when it reports a compatible local ImageTrans installation.
 3. Prepare one isolated run with `scripts/imagetrans.py prepare --input <path>` for each input. Continue when the command reports the project path and staged source.
-4. Run ImageTrans OCR through the command reported by the helper, then use `scripts/imagetrans.py extract` to obtain every source box. Compare all boxes with the source image; repair missed text, OCR errors, or geometry before translating.
+4. Run `scripts/imagetrans.py ocr --run-dir <run-dir>`, then `extract --run-dir <run-dir> --output <translations.json>`. Compare every box with the source image and edit that JSON to repair missed text, OCR errors, or geometry before translating.
 5. Build one term map for the image set. Reuse verified terminology already present in the invoking skill or conversation, then exact source-plus-context matches from `scripts/imagetrans.py correction-list`. For any remaining unresolved, unstable, or ambiguous eFootball term, follow [conditional research](references/research.md).
 6. Translate authored graphic content into concise natural English. Preserve branding, watermarks, usernames, existing English, and non-informational decoration. Keep terminology consistent across the image set.
-7. Inject the reviewed targets, render with ImageTrans, and inspect the PNG. Prefer concise wording, wrapping, and readable resizing; modest overflow is acceptable when tidy and unobstructive. Perform at most two targeted repair passes.
-8. Deliver with `scripts/imagetrans.py finish`. A passing run leaves only a collision-safe `<source-stem>_en.png` in `/Users/albert/Downloads/`. An unresolved visual defect leaves only `<source-stem>_en_needs-review.png` plus a precise warning.
+7. Run `apply`, then `render`, and inspect its snapshot against the source at full resolution. Verify that intended Chinese is gone, English is correct and consistent, text is readable without harmful overlap, and content outside edited regions is intact. Repair only affected targets, geometry, font sizes, or RGB colors in the extracted JSON; rerun `apply` and `render` at most twice. Prefer concise wording and wrapping; modest overflow is acceptable when tidy and unobstructive.
+8. Publish the best inspected snapshot with `finish --render-index <n> --qa-pass`. If a defect remains after the two repairs, use `--needs-review` instead and report it precisely. A successful run leaves only collision-safe PNGs in `/Users/albert/Downloads/`.
 
 ## Corrections
 

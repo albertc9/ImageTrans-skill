@@ -73,16 +73,44 @@ class WorkspaceTests(unittest.TestCase):
         source.write_bytes(b"source")
         payload = self.prepare(source)
         run_dir = Path(str(payload["run_dir"]))
-        (run_dir / "project/out").mkdir()
-        (run_dir / "project/out/chart.png").write_bytes(b"rendered")
+        (run_dir / "renders/1").mkdir(parents=True)
+        (run_dir / "renders/2").mkdir()
+        (run_dir / "renders/1/chart.png").write_bytes(b"best")
+        (run_dir / "renders/2/chart.png").write_bytes(b"latest")
+        manifest_path = run_dir / "run.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["render_count"] = 2
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         self.downloads.mkdir(exist_ok=True)
         (self.downloads / "chart_en.png").write_bytes(b"existing")
 
-        completed = self.run_cli("finish", "--run-dir", str(run_dir))
+        completed = self.run_cli(
+            "finish", "--run-dir", str(run_dir), "--render-index", "1", "--qa-pass"
+        )
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         result = json.loads(completed.stdout)
         self.assertEqual(result["outputs"], [str((self.downloads / "chart_en_2.png").resolve())])
-        self.assertEqual((self.downloads / "chart_en_2.png").read_bytes(), b"rendered")
+        self.assertEqual(result["render_index"], 1)
+        self.assertEqual((self.downloads / "chart_en_2.png").read_bytes(), b"best")
+        self.assertFalse(run_dir.exists())
+
+    def test_finish_marks_unresolved_visual_defect(self) -> None:
+        source = self.root / "card.png"
+        source.write_bytes(b"source")
+        payload = self.prepare(source)
+        run_dir = Path(str(payload["run_dir"]))
+        (run_dir / "renders/1").mkdir(parents=True)
+        (run_dir / "renders/1/card.png").write_bytes(b"best available")
+        manifest_path = run_dir / "run.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["render_count"] = 3
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        completed = self.run_cli("finish", "--run-dir", str(run_dir), "--needs-review", "--render-index", "1")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertTrue(result["needs_review"])
+        self.assertEqual(result["outputs"], [str((self.downloads / "card_en_needs-review.png").resolve())])
         self.assertFalse(run_dir.exists())
 
     def test_ocr_dry_run_uses_template_and_project_boundaries(self) -> None:

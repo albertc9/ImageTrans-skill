@@ -623,6 +623,8 @@ def command_extract(args: argparse.Namespace) -> None:
                     "target": str(box.get("target") or ""),
                     "geometry": box.get("geometry", {}),
                     "font_size": box.get("suitableSize"),
+                    "text_color": parsed_color(box.get("textColor")),
+                    "background_color": parsed_color(box.get("bgColor")),
                 }
             )
         box_count += len(exported)
@@ -659,6 +661,33 @@ def validated_geometry(value: object) -> dict[str, Real]:
     return geometry
 
 
+def parsed_color(value: object) -> list[int] | None:
+    if not isinstance(value, str):
+        return None
+    parts = value.split(",")
+    try:
+        color = [int(part.strip()) for part in parts]
+    except ValueError:
+        return None
+    if len(color) != 3 or any(channel < 0 or channel > 255 for channel in color):
+        return None
+    return color
+
+
+def validated_color(value: object, field: str) -> str:
+    if (
+        not isinstance(value, list)
+        or len(value) != 3
+        or any(isinstance(channel, bool) or not isinstance(channel, int) for channel in value)
+        or any(channel < 0 or channel > 255 for channel in value)
+    ):
+        raise CliError(
+            "invalid_translations",
+            f"{field} must be an array of three integer channels from 0 to 255.",
+        )
+    return ",".join(str(channel) for channel in value)
+
+
 def validated_translation_box(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
         raise CliError("invalid_translations", "Each translation box must be an object.")
@@ -687,17 +716,20 @@ def validated_translation_box(value: object) -> dict[str, object]:
         if isinstance(font_size, bool) or not isinstance(font_size, Real) or font_size <= 0:
             raise CliError("invalid_translations", "font_size must be a positive number.")
         result["font_size"] = font_size
+    for field in ("text_color", "background_color"):
+        if field in value and value[field] is not None:
+            result[field] = validated_color(value[field], field)
     return result
 
 
 def new_project_box(record: dict[str, object]) -> dict[str, object]:
     return {
         "suitableSize": record.get("font_size", 18),
-        "bgColor": "255,255,255",
+        "bgColor": record.get("background_color", "255,255,255"),
         "verticalBaseLineShift": 0,
         "geometry": record["geometry"],
         "text": record["source"],
-        "textColor": "0,0,0",
+        "textColor": record.get("text_color", "0,0,0"),
         "target": record["target"],
     }
 
@@ -767,7 +799,9 @@ def command_apply(args: argparse.Namespace) -> None:
                 raise CliError("invalid_project", "Project contains an invalid text box.", image=name)
             box["text"] = record["source"]
             box["target"] = record["target"]
-            box["textColor"] = "0,0,0"
+            box["textColor"] = record.get("text_color", "0,0,0")
+            if "background_color" in record:
+                box["bgColor"] = record["background_color"]
             if "geometry" in record:
                 box["geometry"] = record["geometry"]
             if "font_size" in record:
@@ -806,14 +840,14 @@ def command_apply(args: argparse.Namespace) -> None:
     )
 
 
-def configure_render_workflow(project_dir: Path) -> None:
+def configure_render_workflow(project_dir: Path, detect_background: bool) -> None:
+    flow = ["Generate translated pictures"]
+    if detect_background:
+        flow.insert(0, "Detect background color")
     workflow = [
         {
             "name": "render",
-            "flow": [
-                "Detect background color",
-                "Generate translated pictures",
-            ],
+            "flow": flow,
             "play_sound": False,
         }
     ]
@@ -869,7 +903,7 @@ def command_render(args: argparse.Namespace) -> None:
     if not isinstance(runtime, dict):
         raise CliError("invalid_run", "Run manifest contains no ImageTrans runtime.")
     project_dir = path.parent
-    configure_render_workflow(project_dir)
+    configure_render_workflow(project_dir, detect_background=render_count == 0)
     command = image_trans_command(runtime, [str(path), "0", "workflow"])
     if args.dry_run:
         emit(
@@ -886,20 +920,31 @@ def command_render(args: argparse.Namespace) -> None:
     if output_dir.exists():
         shutil.rmtree(output_dir)
     _, log = execute_image_trans(runtime, [str(path), "0", "workflow"], args.timeout)
-    outputs: list[str] = []
+    rendered: list[tuple[str, Path]] = []
     for item in manifest.get("inputs", []):
         if not isinstance(item, dict):
             raise CliError("invalid_run", "Run manifest contains an invalid input record.")
-        outputs.append(str(rendered_path(run_dir, str(item["staged_name"]))))
+        staged_name = str(item["staged_name"])
+        rendered.append((staged_name, rendered_path(run_dir, staged_name)))
 
-    manifest["render_count"] = render_count + 1
+    render_index = render_count + 1
+    snapshot_dir = run_dir / "renders" / str(render_index)
+    try:
+        snapshot_dir.mkdir(parents=True, exist_ok=False)
+        for staged_name, source in rendered:
+            shutil.copy2(source, snapshot_dir / f"{Path(staged_name).stem}.png")
+    except Exception:
+        shutil.rmtree(snapshot_dir, ignore_errors=True)
+        raise
+
+    manifest["render_count"] = render_index
     atomic_json(run_dir / MANIFEST_NAME, manifest)
     emit(
         {
             "status": "ok",
             "render_count": manifest["render_count"],
             "translated_boxes": translated,
-            "outputs": outputs,
+            "outputs": [str(snapshot_dir / f"{Path(name).stem}.png") for name, _ in rendered],
             "log_tail": log[-2000:],
         }
     )
@@ -947,12 +992,12 @@ def output_path(downloads: Path, stem: str, needs_review: bool, reserved: set[st
     return candidate
 
 
-def rendered_path(run_dir: Path, staged_name: str) -> Path:
+def rendered_path(run_dir: Path, staged_name: str, render_index: int | None = None) -> Path:
     staged = Path(staged_name)
-    project_dir = run_dir / "project"
+    base = run_dir / "renders" / str(render_index) if render_index is not None else run_dir / "project/out"
     candidates = (
-        project_dir / "out" / f"{staged.stem}.png",
-        project_dir / "out" / staged.name,
+        base / f"{staged.stem}.png",
+        base / staged.name,
     )
     for candidate in candidates:
         if candidate.is_file() and candidate.suffix.lower() == ".png":
@@ -971,13 +1016,24 @@ def command_finish(args: argparse.Namespace) -> None:
     inputs = manifest.get("inputs")
     if not isinstance(inputs, list) or not inputs:
         raise CliError("invalid_run", "Run manifest contains no inputs.", run_dir=str(run_dir))
+    render_count = manifest.get("render_count", 0)
+    if not isinstance(render_count, int) or render_count < 1:
+        raise CliError("finish_not_ready", "No completed ImageTrans render is available.")
+    render_index = args.render_index or render_count
+    if render_index < 1 or render_index > render_count:
+        raise CliError(
+            "invalid_render_index",
+            "The selected render snapshot does not exist.",
+            render_index=render_index,
+            render_count=render_count,
+        )
 
     reserved: set[str] = set()
     plans: list[tuple[Path, Path]] = []
     for item in inputs:
         if not isinstance(item, dict):
             raise CliError("invalid_run", "Run manifest contains an invalid input record.")
-        source = rendered_path(run_dir, str(item["staged_name"]))
+        source = rendered_path(run_dir, str(item["staged_name"]), render_index)
         destination = output_path(downloads, str(item["output_stem"]), args.needs_review, reserved)
         plans.append((source, destination))
 
@@ -1001,6 +1057,7 @@ def command_finish(args: argparse.Namespace) -> None:
         {
             "status": "ok",
             "needs_review": args.needs_review,
+            "render_index": render_index,
             "outputs": [str(destination) for _, destination in plans],
         }
     )
@@ -1049,7 +1106,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     finish = subparsers.add_parser("finish", help="Publish rendered PNGs and remove the run directory.")
     finish.add_argument("--run-dir", required=True)
-    finish.add_argument("--needs-review", action="store_true")
+    finish.add_argument("--render-index", type=int, help="Publish the best inspected render snapshot.")
+    qa = finish.add_mutually_exclusive_group(required=True)
+    qa.add_argument("--qa-pass", action="store_true")
+    qa.add_argument("--needs-review", action="store_true")
     finish.set_defaults(handler=command_finish)
 
     cleanup = subparsers.add_parser("cleanup", help="Remove one validated managed run directory.")
