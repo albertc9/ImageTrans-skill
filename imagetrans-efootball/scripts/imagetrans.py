@@ -30,6 +30,7 @@ REQUIRED_JAVAFX_JARS = (
 DEFAULT_DOWNLOADS = Path("/Users/albert/Downloads")
 WORK_ROOT_NAME = ".imagetrans-work"
 MANIFEST_NAME = "run.json"
+MAX_RENDER_COUNT = 3
 SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 JAVA_MODULES = "javafx.base,javafx.controls,javafx.graphics,javafx.web,javafx.swing"
 JAVA_FLAGS = (
@@ -250,7 +251,7 @@ def configure_ocr_template(template_dir: Path) -> None:
     settings = {
         "sourceLang": "zh-CN",
         "targetLang": "en",
-        "precisionMode": 1,
+        "precisionMode": 0,
         "output_format": 0,
         "output_folder": "out",
     }
@@ -588,6 +589,7 @@ def command_apply(args: argparse.Namespace) -> None:
                 raise CliError("invalid_project", "Project contains an invalid text box.", image=name)
             box["text"] = record["source"]
             box["target"] = record["target"]
+            box["textColor"] = "0,0,0"
             if "geometry" in record:
                 box["geometry"] = record["geometry"]
             if "font_size" in record:
@@ -609,7 +611,11 @@ def command_apply(args: argparse.Namespace) -> None:
     settings = project.setdefault("settings", {})
     if not isinstance(settings, dict):
         raise CliError("invalid_project", "Project settings are invalid.")
-    settings.update({"targetLang": "en", "output_format": 0, "output_folder": "out", "precisionMode": 1})
+    settings.update({"targetLang": "en", "output_format": 0, "output_folder": "out", "precisionMode": 0})
+    ui_settings = project.setdefault("UISettings", {})
+    if not isinstance(ui_settings, dict):
+        raise CliError("invalid_project", "Project UI settings are invalid.")
+    ui_settings["precisionMode"] = False
     atomic_json(path, project)
     emit(
         {
@@ -618,6 +624,105 @@ def command_apply(args: argparse.Namespace) -> None:
             "updated": updated,
             "deleted": deleted,
             "added": added,
+        }
+    )
+
+
+def configure_render_workflow(project_dir: Path) -> None:
+    workflow = [
+        {
+            "name": "render",
+            "flow": [
+                "Detect background color",
+                "Generate translated pictures",
+            ],
+            "play_sound": False,
+        }
+    ]
+    settings = {
+        "sourceLang": "zh-CN",
+        "targetLang": "en",
+        "precisionMode": 0,
+        "output_format": 0,
+        "output_folder": "out",
+    }
+    atomic_json(project_dir / "custom_workflow.json", workflow)
+    atomic_json(project_dir / "settings.json", settings)
+
+
+def validate_render_targets(project: dict[str, object]) -> int:
+    translated = 0
+    images = project["images"]
+    for image_name, image in images.items():
+        boxes = image.get("boxes") if isinstance(image, dict) else None
+        if not isinstance(boxes, list) or not boxes:
+            raise CliError(
+                "render_not_ready",
+                "Every image requires at least one reviewed text box before rendering.",
+                image=image_name,
+            )
+        for index, box in enumerate(boxes):
+            target = box.get("target") if isinstance(box, dict) else None
+            if not isinstance(target, str) or not target.strip():
+                raise CliError(
+                    "render_not_ready",
+                    "Every retained text box requires a target before rendering.",
+                    image=image_name,
+                    index=index,
+                )
+            translated += 1
+    return translated
+
+
+def command_render(args: argparse.Namespace) -> None:
+    run_dir, manifest = load_run(args.run_dir)
+    path, project = load_project(run_dir, manifest)
+    translated = validate_render_targets(project)
+    render_count = manifest.get("render_count", 0)
+    if not isinstance(render_count, int) or render_count < 0:
+        raise CliError("invalid_run", "Run manifest contains an invalid render count.")
+    if render_count >= MAX_RENDER_COUNT:
+        raise CliError(
+            "repair_limit_reached",
+            "The initial render and two targeted repair renders have already been used.",
+            render_count=render_count,
+        )
+    runtime = manifest.get("runtime")
+    if not isinstance(runtime, dict):
+        raise CliError("invalid_run", "Run manifest contains no ImageTrans runtime.")
+    project_dir = path.parent
+    configure_render_workflow(project_dir)
+    command = image_trans_command(runtime, [str(path), "0", "workflow"])
+    if args.dry_run:
+        emit(
+            {
+                "status": "ok",
+                "dry_run": True,
+                "translated_boxes": translated,
+                "command": command,
+            }
+        )
+        return
+
+    output_dir = project_dir / "out"
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    _, log = execute_image_trans(runtime, [str(path), "0", "workflow"], args.timeout)
+    outputs: list[str] = []
+    for item in manifest.get("inputs", []):
+        if not isinstance(item, dict):
+            raise CliError("invalid_run", "Run manifest contains an invalid input record.")
+        outputs.append(str(rendered_path(run_dir, str(item["staged_name"]))))
+
+    manifest["render_count"] = render_count + 1
+    atomic_json(run_dir / MANIFEST_NAME, manifest)
+    emit(
+        {
+            "status": "ok",
+            "render_count": manifest["render_count"],
+            "translated_boxes": translated,
+            "outputs": outputs,
+            "log_tail": log[-2000:],
         }
     )
 
@@ -757,6 +862,12 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--run-dir", required=True)
     apply.add_argument("--translations", required=True)
     apply.set_defaults(handler=command_apply)
+
+    render = subparsers.add_parser("render", help="Render reviewed targets with ImageTrans.")
+    render.add_argument("--run-dir", required=True)
+    render.add_argument("--timeout", type=int, default=300)
+    render.add_argument("--dry-run", action="store_true")
+    render.set_defaults(handler=command_render)
 
     finish = subparsers.add_parser("finish", help="Publish rendered PNGs and remove the run directory.")
     finish.add_argument("--run-dir", required=True)

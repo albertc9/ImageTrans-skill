@@ -131,6 +131,59 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(completed.returncode, 2)
         self.assertEqual(json.loads(completed.stdout)["code"], "incomplete_translations")
 
+    def test_render_dry_run_uses_reviewed_project_only(self) -> None:
+        translations = self.write_translations(
+            [
+                {"index": 0, "source": "进攻边卫", "target": "Offensive Full-back"},
+                {"index": 1, "delete": True},
+            ]
+        )
+        applied = self.run_cli(
+            "apply", "--run-dir", str(self.run_dir), "--translations", str(translations)
+        )
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        completed = self.run_cli("render", "--run-dir", str(self.run_dir), "--dry-run")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        payload = json.loads(completed.stdout)
+        self.assertEqual(payload["translated_boxes"], 1)
+        self.assertEqual(payload["command"][-3:], [str(self.project_path), "0", "workflow"])
+        workflow = json.loads(
+            (self.run_dir / "project/custom_workflow.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            workflow[0]["flow"],
+            ["Detect background color", "Generate translated pictures"],
+        )
+        project = json.loads(self.project_path.read_text(encoding="utf-8"))
+        self.assertEqual(project["settings"]["precisionMode"], 0)
+        self.assertFalse(project["UISettings"]["precisionMode"])
+        self.assertEqual(project["images"]["graphic.png"]["boxes"][0]["textColor"], "0,0,0")
+
+    def test_render_rejects_empty_target(self) -> None:
+        completed = self.run_cli("render", "--run-dir", str(self.run_dir), "--dry-run")
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)["code"], "render_not_ready")
+
+    def test_render_enforces_two_repair_limit(self) -> None:
+        translations = self.write_translations(
+            [
+                {"index": 0, "source": "进攻边卫", "target": "Offensive Full-back"},
+                {"index": 1, "delete": True},
+            ]
+        )
+        applied = self.run_cli(
+            "apply", "--run-dir", str(self.run_dir), "--translations", str(translations)
+        )
+        self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
+        manifest_path = self.run_dir / "run.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["render_count"] = 3
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        completed = self.run_cli("render", "--run-dir", str(self.run_dir), "--dry-run")
+        self.assertEqual(completed.returncode, 2)
+        self.assertEqual(json.loads(completed.stdout)["code"], "repair_limit_reached")
+
 
 if __name__ == "__main__":
     unittest.main()
