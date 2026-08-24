@@ -1,0 +1,4 @@
+interface:
+  display_name: "ImageTrans eFootball"
+  short_description: "Translate Chinese eFootball graphics to English"
+  default_prompt: "Use $imagetrans-efootball to translate the attached Chinese eFootball image into English."
