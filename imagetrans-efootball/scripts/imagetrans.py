@@ -30,6 +30,32 @@ DEFAULT_DOWNLOADS = Path("/Users/albert/Downloads")
 WORK_ROOT_NAME = ".imagetrans-work"
 MANIFEST_NAME = "run.json"
 SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+JAVA_MODULES = "javafx.base,javafx.controls,javafx.graphics,javafx.web,javafx.swing"
+JAVA_FLAGS = (
+    "-Djava.library.path=./",
+    "--add-modules",
+    JAVA_MODULES,
+    "--add-opens",
+    "javafx.controls/com.sun.javafx.scene.control.skin=ALL-UNNAMED",
+    "--add-exports",
+    "javafx.base/com.sun.javafx.collections=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/sun.awt=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.plugins.jpeg=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.plugins.png=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.plugins.bmp=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.plugins.gif=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.plugins.wbmp=ALL-UNNAMED",
+    "--add-exports",
+    "java.desktop/com.sun.imageio.spi=ALL-UNNAMED",
+    "--add-opens",
+    "java.desktop/com.sun.imageio.plugins.jpeg=ALL-UNNAMED",
+)
 
 
 class CliError(Exception):
@@ -163,7 +189,7 @@ def command_preflight(args: argparse.Namespace) -> None:
     emit({"status": "ok", **inspect_runtime(args.imagetrans_dir)})
 
 
-def atomic_json(path: Path, payload: dict[str, object]) -> None:
+def atomic_json(path: Path, payload: object) -> None:
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temp, path)
@@ -206,6 +232,31 @@ def unique_name(name: str, used: set[str]) -> str:
     return candidate
 
 
+def configure_ocr_template(template_dir: Path) -> None:
+    workflow = [
+        {
+            "name": "ocr",
+            "flow": ["Text detection", "Merge areas", "Sort"],
+            "ocrInterval": 100,
+            "detectionMethod": "0",
+            "mergeOperation": "0",
+            "scale": 0.5,
+            "auto_remove_low_confidence_areas": False,
+            "panel_detection_method": 0,
+            "play_sound": False,
+        }
+    ]
+    settings = {
+        "sourceLang": "zh-CN",
+        "targetLang": "en",
+        "precisionMode": 1,
+        "output_format": 0,
+        "output_folder": "out",
+    }
+    atomic_json(template_dir / "custom_workflow.json", workflow)
+    atomic_json(template_dir / "settings.json", settings)
+
+
 def command_prepare(args: argparse.Namespace) -> None:
     runtime = inspect_runtime(args.imagetrans_dir)
     sources = collect_inputs(Path(args.input))
@@ -216,12 +267,16 @@ def command_prepare(args: argparse.Namespace) -> None:
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=work_root)).resolve()
 
     try:
-        shutil.copytree(runtime["template"], run_dir, dirs_exist_ok=True)
+        template_dir = run_dir / "template"
+        project_dir = run_dir / "project"
+        shutil.copytree(runtime["template"], template_dir)
+        configure_ocr_template(template_dir)
+        project_dir.mkdir()
         used: set[str] = set()
         staged: list[dict[str, str]] = []
         for source in sources:
             staged_name = unique_name(source.name, used)
-            staged_path = run_dir / staged_name
+            staged_path = project_dir / staged_name
             shutil.copy2(source, staged_path)
             staged.append(
                 {
@@ -236,6 +291,8 @@ def command_prepare(args: argparse.Namespace) -> None:
             "schema": 1,
             "run_dir": str(run_dir),
             "downloads_dir": str(downloads),
+            "template_dir": str(template_dir),
+            "project_dir": str(project_dir),
             "runtime": runtime,
             "inputs": staged,
         }
@@ -249,8 +306,96 @@ def command_prepare(args: argparse.Namespace) -> None:
             "status": "ok",
             "run_dir": str(run_dir),
             "manifest": str(run_dir / MANIFEST_NAME),
-            "project": str(run_dir / "1.itp"),
+            "project": str(project_dir / "1.itp"),
             "inputs": staged,
+        }
+    )
+
+
+def image_trans_command(runtime: dict[str, object], arguments: list[str]) -> list[str]:
+    return [
+        str(runtime["java"]),
+        JAVA_FLAGS[0],
+        "--module-path",
+        str(runtime["javafx_lib"]),
+        *JAVA_FLAGS[1:],
+        "-jar",
+        str(runtime["jar"]),
+        *arguments,
+    ]
+
+
+def execute_image_trans(
+    runtime: dict[str, object], arguments: list[str], timeout: int
+) -> tuple[list[str], str]:
+    command = image_trans_command(runtime, arguments)
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(runtime["imagetrans_dir"]),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CliError(
+            "imagetrans_execution_failed",
+            "ImageTrans could not complete the requested workflow.",
+            command=command,
+            detail=str(exc),
+        ) from exc
+    log = "\n".join(part for part in (completed.stdout, completed.stderr) if part).strip()
+    if completed.returncode != 0:
+        raise CliError(
+            "imagetrans_execution_failed",
+            "ImageTrans returned an error.",
+            command=command,
+            returncode=completed.returncode,
+            log_tail=log[-4000:],
+        )
+    return command, log
+
+
+def command_ocr(args: argparse.Namespace) -> None:
+    run_dir, manifest = load_run(args.run_dir)
+    runtime = manifest.get("runtime")
+    if not isinstance(runtime, dict):
+        raise CliError("invalid_run", "Run manifest contains no ImageTrans runtime.")
+    template_dir = Path(str(manifest.get("template_dir", ""))).resolve()
+    project_dir = Path(str(manifest.get("project_dir", ""))).resolve()
+    if template_dir.parent != run_dir or project_dir.parent != run_dir:
+        raise CliError("invalid_run", "Run manifest contains unsafe project paths.")
+    command = image_trans_command(runtime, [str(template_dir), str(project_dir)])
+    if args.dry_run:
+        emit({"status": "ok", "dry_run": True, "command": command})
+        return
+
+    _, log = execute_image_trans(runtime, [str(template_dir), str(project_dir)], args.timeout)
+    project = project_dir / "1.itp"
+    try:
+        data = json.loads(project.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CliError(
+            "ocr_project_missing",
+            "ImageTrans completed without a readable OCR project.",
+            project=str(project),
+            detail=str(exc),
+        ) from exc
+    images = data.get("images")
+    if not isinstance(images, dict) or not images:
+        raise CliError(
+            "ocr_project_empty",
+            "ImageTrans OCR project contains no imported images.",
+            project=str(project),
+        )
+    emit(
+        {
+            "status": "ok",
+            "project": str(project),
+            "images": len(images),
+            "boxes": sum(len(image.get("boxes", [])) for image in images.values()),
+            "log_tail": log[-2000:],
         }
     )
 
@@ -299,9 +444,10 @@ def output_path(downloads: Path, stem: str, needs_review: bool, reserved: set[st
 
 def rendered_path(run_dir: Path, staged_name: str) -> Path:
     staged = Path(staged_name)
+    project_dir = run_dir / "project"
     candidates = (
-        run_dir / "out" / f"{staged.stem}.png",
-        run_dir / "out" / staged.name,
+        project_dir / "out" / f"{staged.stem}.png",
+        project_dir / "out" / staged.name,
     )
     for candidate in candidates:
         if candidate.is_file() and candidate.suffix.lower() == ".png":
@@ -373,6 +519,12 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--downloads-dir", default=str(DEFAULT_DOWNLOADS))
     prepare.add_argument("--imagetrans-dir", help="Override the ImageTrans resources directory.")
     prepare.set_defaults(handler=command_prepare)
+
+    ocr = subparsers.add_parser("ocr", help="Run rapid OCR through ImageTrans template mode.")
+    ocr.add_argument("--run-dir", required=True)
+    ocr.add_argument("--timeout", type=int, default=300)
+    ocr.add_argument("--dry-run", action="store_true")
+    ocr.set_defaults(handler=command_ocr)
 
     finish = subparsers.add_parser("finish", help="Publish rendered PNGs and remove the run directory.")
     finish.add_argument("--run-dir", required=True)

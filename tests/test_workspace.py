@@ -51,8 +51,11 @@ class WorkspaceTests(unittest.TestCase):
         run_dir = Path(str(payload["run_dir"]))
         manifest = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["inputs"][0]["original"], str(source.resolve()))
-        self.assertEqual((run_dir / "tier list.png").read_bytes(), b"png")
-        self.assertTrue((run_dir / "1.itp").is_file())
+        self.assertEqual((run_dir / "project/tier list.png").read_bytes(), b"png")
+        self.assertTrue((run_dir / "template/1.itp").is_file())
+        workflow = json.loads((run_dir / "template/custom_workflow.json").read_text(encoding="utf-8"))
+        self.assertEqual(workflow[0]["flow"], ["Text detection", "Merge areas", "Sort"])
+        self.assertNotIn("Translation", workflow[0]["flow"])
 
     def test_prepare_directory_deduplicates_staged_names(self) -> None:
         source_dir = self.root / "batch"
@@ -70,8 +73,8 @@ class WorkspaceTests(unittest.TestCase):
         source.write_bytes(b"source")
         payload = self.prepare(source)
         run_dir = Path(str(payload["run_dir"]))
-        (run_dir / "out").mkdir()
-        (run_dir / "out/chart.png").write_bytes(b"rendered")
+        (run_dir / "project/out").mkdir()
+        (run_dir / "project/out/chart.png").write_bytes(b"rendered")
         self.downloads.mkdir(exist_ok=True)
         (self.downloads / "chart_en.png").write_bytes(b"existing")
 
@@ -81,6 +84,17 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(result["outputs"], [str((self.downloads / "chart_en_2.png").resolve())])
         self.assertEqual((self.downloads / "chart_en_2.png").read_bytes(), b"rendered")
         self.assertFalse(run_dir.exists())
+
+    def test_ocr_dry_run_uses_template_and_project_boundaries(self) -> None:
+        source = self.root / "ocr.png"
+        source.write_bytes(b"source")
+        payload = self.prepare(source)
+        run_dir = Path(str(payload["run_dir"]))
+        completed = self.run_cli("ocr", "--run-dir", str(run_dir), "--dry-run")
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        command = json.loads(completed.stdout)["command"]
+        self.assertIn("--module-path", command)
+        self.assertEqual(command[-2:], [str(run_dir / "template"), str(run_dir / "project")])
 
     def test_cleanup_rejects_unmanaged_directory(self) -> None:
         unsafe = self.root / "not-managed"
