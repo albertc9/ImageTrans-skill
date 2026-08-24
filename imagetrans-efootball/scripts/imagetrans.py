@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -666,12 +667,16 @@ def parsed_color(value: object) -> list[int] | None:
         return None
     parts = value.split(",")
     try:
-        color = [int(part.strip()) for part in parts]
+        channels = [float(part.strip()) for part in parts]
     except ValueError:
         return None
-    if len(color) != 3 or any(channel < 0 or channel > 255 for channel in color):
+    if (
+        len(channels) != 3
+        or any(not math.isfinite(channel) for channel in channels)
+        or any(channel < 0 or channel > 255 for channel in channels)
+    ):
         return None
-    return color
+    return [round(channel) for channel in channels]
 
 
 def validated_color(value: object, field: str) -> str:

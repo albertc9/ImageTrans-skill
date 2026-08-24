@@ -42,7 +42,7 @@ class ProjectTests(unittest.TestCase):
                             "text": "进攻边卫",
                             "target": None,
                             "textColor": "1,2,3",
-                            "bgColor": "250,240,230",
+                            "bgColor": "250.4,239.6,230.2",
                             "geometry": {"X": 10, "Y": 20, "width": 90, "height": 30},
                             "suitableSize": 16,
                         },
