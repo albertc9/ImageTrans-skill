@@ -1,6 +1,6 @@
 # ImageTrans Skill
 
-A Codex skill for translating Chinese text in graphics into polished English PNGs. Codex handles translation and visual review; the locally installed ImageTrans application handles OCR, text removal, typesetting, and rendering.
+A Codex skill for translating Chinese text in graphics into readable English PNGs. Codex handles translation and visual review; the locally installed ImageTrans application handles OCR, text removal, typesetting, and rendering.
 
 ## Requirements
 

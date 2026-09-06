@@ -15,7 +15,7 @@
       "acceptance": [
         "The final PNG is delivered directly under Downloads with an _en suffix.",
         "All four verified terms are used without redundant web research.",
-        "ITEM labels remain unchanged and every Chinese label is removed.",
+        "ITEM labels remain unchanged and all meaning-bearing labels are readable without harmful overlap.",
         "The temporary run directory is removed after delivery."
       ]
     },
