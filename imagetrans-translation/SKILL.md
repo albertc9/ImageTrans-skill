@@ -1,6 +1,6 @@
 ---
 name: imagetrans-translation
-description: Translate Chinese text in graphics into English PNGs with local ImageTrans. Use for attached images or image directories, rendered translation requests, and corrections to previous ImageTrans output. Excludes prose-only document translation.
+description: Translate Chinese text in graphics into English PNGs with local ImageTrans. Use for attached images or image directories, fixed-text animated GIFs, rendered translation requests, and corrections to previous ImageTrans output. Excludes prose-only document translation.
 ---
 
 # ImageTrans Translation
@@ -17,6 +17,18 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 6. Translate authored graphic content into concise natural English at the requested fidelity. Preserve branding, watermarks, usernames, existing English, and non-informational decoration. Keep terminology consistent across the image set.
 7. Run `python3 scripts/imagetrans.py apply --run-dir <run-dir> --translations <translations.json>`, then `python3 scripts/imagetrans.py render --run-dir <run-dir>`, and inspect its snapshot against the source at full resolution. Default to one render. Repair and rerender only for wrong meaning, unreadable meaning-bearing text, harmful overlap, or damage outside edited regions; retain the existing allowance of at most two repair renders. Accept minor styling variance, tidy overflow, and nonessential residual Chinese in a readable localization.
 8. Publish the best inspected snapshot with `python3 scripts/imagetrans.py finish --run-dir <run-dir> --render-index <n> --qa-pass` when it meets the requested fidelity. Use `--needs-review` when a material defect remains and report it precisely. A successful run leaves only collision-safe PNGs in `~/Downloads/`.
+
+## Animated GIF
+
+`imagetrans.py` accepts still images only, so translate a GIF's distinct text states as an image set and composite them back with Pillow. This covers GIFs whose text stays at fixed positions while other content moves. Report a GIF whose text moves, scales, or sits on a changing background as outside this workflow.
+
+1. Read the source with Pillow: dimensions, frame count, every frame's duration, and the loop value. Take each frame as `seek(i)` then `convert("RGB")` so partial frames arrive fully composited.
+2. Find the text states: crop each text region on every frame, hash the crop, and record the first frame of each distinct state. A slideshow GIF, where every frame is its own still, has one state per frame.
+3. Export one PNG per text state into a temporary work directory and run the workflow above on that directory as one image set, with `prepare --downloads-dir <work-dir>` so state PNGs stay out of `~/Downloads/`. Reuse identical geometry, font size, and colors for a box in every state it appears in, so text stays still between states.
+4. Compose the frames before `finish`, which deletes the run directory and its renders. Start each output frame from its source frame, paste only the translated box rectangles from the render of the state active on that frame, and restore from the source frame any non-text mark a box covers. Continue when the regions that carry motion are pixel-identical to the source on every frame. Slideshow frames are the renders themselves.
+5. Quantize every frame with one shared palette and no dithering, since per-frame palettes flicker, then save full frames with the source's per-frame durations and loop value.
+6. Verify the GIF: frame count, dimensions, every duration, and loop equal the source; every decoded frame equals its quantized composite; `ffmpeg -v error -i <gif> -f null -` prints nothing. Inspect every text state and every transition at full resolution.
+7. Copy the GIF to `~/Downloads/` under a collision-safe `_en.gif` name, confirm its SHA-256 matches the verified file, then close the run with `finish --qa-pass`. Report the GIF path in place of PNG paths.
 
 ## Corrections
 
