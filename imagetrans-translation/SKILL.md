@@ -1,6 +1,6 @@
 ---
 name: imagetrans-translation
-description: Translate Chinese text in graphics into English PNGs with local ImageTrans. Use for attached images or image directories, fixed-text animated GIFs, rendered translation requests, and corrections to previous ImageTrans output. Excludes prose-only document translation.
+description: Translate Chinese text in graphics into English PNGs with local ImageTrans. Use for attached images or image directories, animated GIFs with fixed or moving text, rendered translation requests, and corrections to previous ImageTrans output. Excludes prose-only document translation.
 ---
 
 # ImageTrans Translation
@@ -20,7 +20,7 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 
 ## Animated GIF
 
-`imagetrans.py` accepts still images only, so translate a GIF's distinct text states as an image set and composite them back with Pillow. This covers GIFs whose text stays at fixed positions while other content moves. Report a GIF whose text moves, scales, or sits on a changing background as outside this workflow.
+`imagetrans.py` accepts still images only, so translate a GIF's distinct text states as an image set and composite them back with Pillow. The steps below are written for text that stays at a fixed position while other content moves. Text that moves or sits on a changing background is translated too, with the differences under Moving text. Labels of a game interface, such as button names, are text to translate.
 
 1. Read the source with Pillow: dimensions, frame count, every frame's duration, and the loop value. Take each frame as `seek(i)` then `convert("RGB")` so partial frames arrive fully composited.
 2. Find the text states: crop each text region on every frame, hash the crop, and record the first frame of each distinct state. A slideshow GIF, where every frame is its own still, has one state per frame.
@@ -29,6 +29,14 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 5. Quantize every frame with one shared palette and no dithering, since per-frame palettes flicker, then save full frames with the source's per-frame durations and loop value.
 6. Verify the GIF: frame count, dimensions, every duration, and loop equal the source; every decoded frame equals its quantized composite; `ffmpeg -v error -i <gif> -f null -` prints nothing. Inspect every text state and every transition at full resolution.
 7. Copy the GIF to `~/Downloads/` under a collision-safe `_en.gif` name, confirm its SHA-256 matches the verified file, then close the run with `finish --qa-pass`. Report the GIF path in place of PNG paths.
+
+### Moving text
+
+- In step 2, inspect every frame and record where each label is on it, including frames where the edge cuts it off and frames without it.
+- In step 3, export one frame per distinct label in which it is fully visible, so that each label is rendered once.
+- In step 4, paste the rendered label at the recorded position on each frame, with the same size and style throughout, and cover all that is visible of the source label. Frames without the label, and everything outside the pasted labels, stay as in the source.
+- In step 6, also compare source and result side by side on every frame with a label and on the frames around each appearance, change, and disappearance. No source text remains, no label stands where the source has none, and labels do not jump.
+- Finish with `--needs-review` and the reason when a label cannot be followed or covered cleanly, for example because it scales or rotates.
 
 ## Corrections
 
