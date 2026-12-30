@@ -20,7 +20,7 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 
 ## Animated GIF
 
-`imagetrans.py` accepts still images only, so translate a GIF's distinct text states as an image set and composite them back with Pillow. The steps below are written for text that stays at a fixed position while other content moves. Text that moves or sits on a changing background is translated too, with the differences under Moving text. Labels of a game interface, such as button names, are text to translate.
+`imagetrans.py` accepts still images only, so translate a GIF's distinct text states as an image set and composite them back with Pillow. The steps below are written for text that stays at a fixed position while other content moves. Text that moves or sits on a changing background is translated too, with the differences under Moving text. In a gameplay clip, translate the text that was added to the footage, such as subtitles and notes, and leave the text of the game itself, such as button names, unless the request asks for it.
 
 1. Read the source with Pillow: dimensions, frame count, every frame's duration, and the loop value. Take each frame as `seek(i)` then `convert("RGB")` so partial frames arrive fully composited.
 2. Find the text states: crop each text region on every frame, hash the crop, and record the first frame of each distinct state. A slideshow GIF, where every frame is its own still, has one state per frame.
@@ -35,7 +35,7 @@ Codex owns translation and visual QA. ImageTrans owns text detection, OCR suppor
 - In step 2, inspect every frame and record where each label is on it, including frames where the edge cuts it off and frames without it.
 - In step 3, export one frame per distinct label in which it is fully visible, so that each label is rendered once.
 - In step 4, paste the rendered label at the recorded position on each frame, with the same size and style throughout, and cover all that is visible of the source label. Frames without the label, and everything outside the pasted labels, stay as in the source.
-- In step 6, also compare source and result side by side on every frame with a label and on the frames around each appearance, change, and disappearance. No source text remains, no label stands where the source has none, and labels do not jump.
+- In step 6, also compare source and result side by side on every frame with a label and on the frames around each appearance, change, and disappearance. No source text that was to be translated remains, no label stands where the source has none, and labels do not jump.
 - Finish with `--needs-review` and the reason when a label cannot be followed or covered cleanly, for example because it scales or rotates.
 
 ## Corrections
